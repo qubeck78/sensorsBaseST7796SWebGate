@@ -190,11 +190,11 @@ The board asks for and downloads the picture itself, without a PC.
 
 ## Chosen service: Pollinations, "Free API Classic"
 
-`GET https://image.pollinations.ai/prompt/{description}?width=480&height=320&seed={number}`
+`GET https://image.pollinations.ai/prompt/{description}?width=480&height=360&seed={number}`
 
 | Service | Free use | Works directly on the ESP32 | Verdict |
 |---|---|---|---|
-| **Pollinations Classic** | No account or key. One picture per 45 s per network, up to 768 x 768 | Yes: one GET request returns a baseline JPEG in exactly the LCD size | **Chosen** |
+| **Pollinations Classic** | No account or key. One picture per 45 s per network, up to 768 x 768 | Yes: one GET request returns a baseline JPEG in the size we ask for | **Chosen** |
 | Cloudflare Workers AI (FLUX.1 schnell) | 10,000 units a day, far more than needed. Needs an account and a token | Yes, with more work: the JPEG comes as Base64 text inside JSON, and the documentation gives no way to set the size | Backup |
 | AI Horde | No account needed, run by volunteers | Poorly: a job queue, with waits of 40 s to 6 min when checked | Rejected |
 | Pollinations main API | Needs a key and credit; no recurring free credit found in its documentation | Yes | Rejected |
@@ -209,8 +209,8 @@ Checked on 2026-12-22 from this PC:
 - Rain in a village, snow in a city and a storm over a city all matched their descriptions. One picture had thin black
   bars at the top and bottom.
 - **Each picture has a "pollinations.ai" mark in the bottom right corner,** about 135 x 20 pixels, and `nologo=true` does
-  not remove it. We leave it in as the credit for the free service. A long weather description could touch it, so
-  descriptions wider than about 190 pixels move left.
+  not remove it. It takes the bottom 25 rows, so the board asks for a picture 360 pixels high and shows only the top
+  320.
 
 Risk: this is a free service with no guarantee, and it may change or stop. The board must therefore always work without
 it; see "When something fails". If it turns out too unreliable, Cloudflare is the backup.
@@ -250,19 +250,20 @@ readings.
 ### 3. Download and display
 
 1. A background task on the other processor core downloads the JPEG into PSRAM (limit 200 KB).
-2. The JPEG decoder built into the ESP32 chip (`tjpgd`) unpacks it into a second background buffer (307 KB).
+2. The JPEG decoder built into the ESP32 chip (`tjpgd`) unpacks the top 320 rows into a second background buffer (307 KB).
 3. When the whole picture is ready, the main loop swaps the two buffers and does one full redraw. The clock and the cat
    keep running until then.
 
 About 1.8 MB of PSRAM is still free, and this needs about 0.5 MB. Pictures are darkened slightly while unpacking, so the
 white text stays readable on snow and bright sky.
 
-The server's certificate is checked. Weather descriptions that do not fit beside the corner mark use a smaller font.
+The server's certificate is checked. Weather descriptions that do not fit on the screen use a smaller font.
 
 ### 4. Keeping pictures on the SD card
 
 Each good picture is saved as `/ai/{weather}-{time}-{season}-{setting}.jpg`, replacing the older one of the same kind. The
-whole set is at most 924 pictures, about 30 MB; the card has 7.5 GB free. Broken files are deleted.
+whole set is at most 924 pictures, about 30 MB; the card has 7.5 GB free. Broken files are deleted, and so are older
+480 x 320 pictures with the mark, when the board next tries to use them.
 
 ### 5. When something fails
 
@@ -299,6 +300,6 @@ used, no saved picture, and broken files on the card. Not tested: a real interne
 
 ## Decisions made
 
-1. Pollinations, with its corner mark and busy periods. Cloudflare stays the backup.
+1. Pollinations, with its corner mark cropped off, and despite its busy periods. Cloudflare stays the backup.
 2. The setting changes with every new picture: nature, village, city.
 3. Realistic photos.

@@ -16,6 +16,9 @@
 #define AI_WIDTH              480
 #define AI_HEIGHT             320
 
+//service puts its logo in the bottom 25 rows, so a higher picture is requested and only the top part is shown
+#define AI_PICTURE_HEIGHT     360
+
 #define AI_JPEG_MAX_SIZE      ( 200 * 1024 )
 #define AI_DECODER_POOL_SIZE  4096
 
@@ -91,7 +94,8 @@ static UINT jpegOutput( JDEC *jd, void *bitmap, JRECT *rect )
 
   src = (uchar*)bitmap;
 
-  for( y = rect->top; y <= rect->bottom; y++ )
+  //rows below the screen are skipped
+  for( y = rect->top; ( y <= rect->bottom ) && ( y < AI_HEIGHT ); y++ )
   {
     dest = &( (ushort*)bg2.buffer )[ y * AI_WIDTH + rect->left ];
 
@@ -123,7 +127,7 @@ static int decodePicture()
     return 1;
   }
 
-  if( ( jd.width != AI_WIDTH ) || ( jd.height != AI_HEIGHT ) )
+  if( ( jd.width != AI_WIDTH ) || ( jd.height != AI_PICTURE_HEIGHT ) )
   {
     return 2;
   }
@@ -191,7 +195,7 @@ static int downloadPicture()
   httpImage.setTimeout( 30000 );
   httpImage.collectHeaders( headers, 1 );
 
-  if( !httpImage.begin( client, "https://image.pollinations.ai/prompt/" + urlEncode( taskPrompt ) + "?width=480&height=320&seed=" + String( esp_random() % 1000000 ) ) )
+  if( !httpImage.begin( client, "https://image.pollinations.ai/prompt/" + urlEncode( taskPrompt ) + "?width=" + String( AI_WIDTH ) + "&height=" + String( AI_PICTURE_HEIGHT ) + "&seed=" + String( esp_random() % 1000000 ) ) )
   {
     return 1;
   }

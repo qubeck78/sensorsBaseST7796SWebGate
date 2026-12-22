@@ -156,8 +156,7 @@ static void uiDrawDescription( char *text )
   y         = 295;
   shadow    = 2;
 
-  //credit mark of the image service is in the bottom right corner
-  maxWidth  = aiIsActive() ? 330 : 472;
+  maxWidth  = 472;
 
   //long descriptions need a smaller font
   if( ( uiTextWidth( font, text ) > maxWidth ) && font16.charWidths )
