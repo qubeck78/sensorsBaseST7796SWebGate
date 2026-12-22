@@ -2,6 +2,9 @@
 #include "claudeWidget.h"
 #include "aiBackground.h"
 
+//1 - show indoor sensor ( IN: ), 0 - hide it
+#define UI_SHOW_IN_SENSOR   0
+
 int currentUiBackgroundIdx;
 
 extern CSensors               sensors;
@@ -422,6 +425,7 @@ int uiMainScreen()
   
 
 
+#if UI_SHOW_IN_SENSOR
   x = 140;
   y = 110;
 
@@ -454,7 +458,7 @@ int uiMainScreen()
   }
 
   gfPutString( &screen, &font14seg16, x, y, buf );
-
+#endif
 
 
   x = 140;
