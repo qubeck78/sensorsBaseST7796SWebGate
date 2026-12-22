@@ -47,12 +47,15 @@
 
 #include "ui.h"
 #include "claudeWidget.h"
+#include "aiBackground.h"
 #include "secrets.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
 TaskHandle_t taskGetForecastHandle;
+
+#define PSRAM_POOL_SIZE   ( (size_t)( 1048576 * 3.92 ) )
 
 
 extern CSensors  sensors;
@@ -79,6 +82,7 @@ tgfBitmap              screen;
 tgfTextOverlay         con;
 tgfFont                font8;
 tgfFont                font14seg16;
+tgfFont                font16;
 tgfFont                font7seg24;
 tgfBitmap              bg1;
 tgfBitmap              bg2;
@@ -181,7 +185,7 @@ void setup()
   Serial.printf( "PSRAM size: %d\n", ESP.getFreePsram() );
 
   Serial.printf( "osAlloc init: " );  
-  psRam = ps_malloc( 1048576 * 3.92 );
+  psRam = ps_malloc( PSRAM_POOL_SIZE );
 
   if( !psRam )
   {
@@ -197,7 +201,7 @@ void setup()
   {
     Serial.printf("PSram alloc ok\n");    
   }
-  osAllocInit( psRam, 1048576 * 3.95 );
+  osAllocInit( psRam, PSRAM_POOL_SIZE );
   
 
   //Alloc and init screen bitmaps  
@@ -276,6 +280,7 @@ void setup()
   digitalWrite( TFT_CS, 1 );
   
   rv |= gfLoadFontFS( &font14seg16, (char*)"/14seg_16.gfn" );
+  rv |= gfLoadFontFS( &font16, (char*)"/font.gfn" );
   rv |= gfLoadFontFS( &font7seg24, (char*)"/7seg_24.gfn" );
   rv |= gfLoadBitmapFS( &weatherIcons, (char*)"/weaticon.gbm" );
 
@@ -298,11 +303,23 @@ void setup()
 
   font7seg24.flags              |= GF_FONT_FLAG_TRANSPARENT;
   font14seg16.flags             |= GF_FONT_FLAG_TRANSPARENT;
+  font16.flags                  |= GF_FONT_FLAG_TRANSPARENT;
 
   
   toPrint( &con, (char*)"Loading cat: " );
 
   if( !claudeInit() )
+  {
+    toPrint( &con, (char*)"ok\n" );
+  }
+  else
+  {
+    toPrint( &con, (char*)"error\n" );
+  }
+
+  toPrint( &con, (char*)"AI backgrounds: " );
+
+  if( !aiInit() )
   {
     toPrint( &con, (char*)"ok\n" );
   }
@@ -364,6 +381,7 @@ void setup()
 
 
   sensors.owGetData();
+  sensors.owApplyData();
   taskGetForecastFinished = 1;
   
   toPrint( &con, (char*)"done\n" );
@@ -441,6 +459,16 @@ void loop( void )
   
   sensors.httpHandleClient();
   scheduleDisplayOn();
+
+  if( taskGetForecastFinished )
+  {
+    sensors.owApplyData();
+  }
+
+  if( aiLoop() )
+  {
+    sensors.dataChanged = 1;
+  }
 
   currentTime = DateTime.now();
 

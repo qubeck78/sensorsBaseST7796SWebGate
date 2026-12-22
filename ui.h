@@ -18,6 +18,7 @@
 #define UI_CLOCK_HEIGHT 38
 
 int uiInit();
+int uiTextWidth( tgfFont *font, char *text );
 int uiDrawClock();
 int uiMainScreen();
 

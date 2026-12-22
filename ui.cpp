@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "claudeWidget.h"
+#include "aiBackground.h"
 
 int currentUiBackgroundIdx;
 
@@ -9,6 +10,7 @@ extern tgfBitmap              screen;
 extern tgfTextOverlay         con;
 extern tgfFont                font8;
 extern tgfFont                font14seg16;
+extern tgfFont                font16;
 extern tgfFont                font7seg24;
 extern tgfBitmap              bg1;
 extern tgfBitmap              bg2;
@@ -97,6 +99,18 @@ int uiInit()
   return 0;
 }
 
+int uiTextWidth( tgfFont *font, char *text )
+{
+  int width = 0;
+
+  while( *text )
+  {
+    width += font->charWidths[ (uchar)*text++ - font->firstChar ];
+  }
+
+  return width;
+}
+
 //redraws only the clock with its background
 int uiDrawClock()
 {
@@ -124,6 +138,51 @@ int uiDrawClock()
   gfPutString( &screen, &font7seg24, x, y, buf );
 
   return 0;
+}
+
+static void uiDrawDescription( char *text )
+{
+  tgfFont  *font;
+  short     x;
+  short     y;
+  short     shadow;
+  int       width;
+  int       maxWidth;
+
+  font      = &font14seg16;
+  y         = 295;
+  shadow    = 2;
+
+  //credit mark of the image service is in the bottom right corner
+  maxWidth  = aiIsActive() ? 330 : 472;
+
+  //long descriptions need a smaller font
+  if( ( uiTextWidth( font, text ) > maxWidth ) && font16.charWidths )
+  {
+    font    = &font16;
+    y       = 299;
+    shadow  = 1;
+  }
+
+  width = uiTextWidth( font, text );
+  x     = 240 - width / 2;
+
+  if( x + width > maxWidth + 4 )
+  {
+    x = maxWidth + 4 - width;
+  }
+
+  if( x < 4 )
+  {
+    x = 4;
+  }
+
+  font->charColor = gfColor( 32, 32, 32 );
+  gfPutString( &screen, font, x + shadow, y + shadow, text );
+  gfPutString( &screen, font, x - shadow, y - shadow, text );
+
+  font->charColor = gfColor( 255, 255, 255 );
+  gfPutString( &screen, font, x, y, text );
 }
 
 int uiMainScreen()
@@ -291,11 +350,20 @@ int uiMainScreen()
     {
       newUiBackgroundIdx = 10;
 
+      //snow
+      x = 300;
+      y = 300;
+    }
+    if( sensors.owIcon == "50n" )
+    {
+      newUiBackgroundIdx = 10;
+
+      //fog
       x = 0;
       y = 0;
     }
 
-    if( currentUiBackgroundIdx != newUiBackgroundIdx )
+    if( !aiIsActive() && ( currentUiBackgroundIdx != newUiBackgroundIdx ) )
     {
       if( bg1.buffer != NULL )
       {
@@ -306,6 +374,16 @@ int uiMainScreen()
       currentUiBackgroundIdx = newUiBackgroundIdx;
 
       gfLoadBitmapFS( &bg1, (char*)uiBackgrounds[currentUiBackgroundIdx].c_str() );
+
+      //missing file, use gray background
+      if( bg1.buffer == NULL )
+      {
+        bg1.width   = screen.width;
+        bg1.height  = screen.height;
+        bg1.flags   = 0;
+        bg1.buffer  = osAlloc( screen.width * screen.height * 2 );
+        gfFillRect( &bg1, 0, 0, bg1.width - 1, bg1.height - 1, gfColor( 64, 64, 72 ) );
+      }
 
       //rest of the screen still shows the old background
       sensors.dataChanged = 1;
@@ -449,15 +527,7 @@ int uiMainScreen()
   
   sensors.owWeatherDescription.toCharArray( buf, sizeof( buf ) - 1 );
 
-  x = 240 - ( ( strlen( buf ) * 16 ) / 2 );
-  y = 295;
-  
-  font14seg16.charColor = shadowColor;
-  gfPutString( &screen, &font14seg16, x + 2, y + 2, buf );
-  gfPutString( &screen, &font14seg16, x - 2, y - 2, buf );
-
-  font14seg16.charColor = gfColor( 255, 255, 255 );
-  gfPutString( &screen, &font14seg16, x, y, buf );
+  uiDrawDescription( buf );
 
 
   claudeDrawStrip();

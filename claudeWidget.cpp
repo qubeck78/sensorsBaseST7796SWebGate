@@ -1,4 +1,5 @@
 #include "claudeWidget.h"
+#include "ui.h"
 #include "ESPDateTime.h"
 
 extern tgfBitmap  screen;
@@ -163,18 +164,6 @@ static void drawText( short x, short y, char *text, ushort color )
   gfPutString( &screen, &font14seg16, x, y, text );
 }
 
-static int textWidth( char *text )
-{
-  int width = 0;
-
-  while( *text )
-  {
-    width += font14seg16.charWidths[ (uchar)*text++ - font14seg16.firstChar ];
-  }
-
-  return width;
-}
-
 //bar with rounded ends, height 12
 static void drawBar( short x, short y, short width, ushort color, uchar alpha )
 {
@@ -209,7 +198,7 @@ static void drawRow( short y, const char *label, float percent, time_t resetTime
   if( percent < 0 )
   {
     strcpy( buf, "--" );
-    drawText( 372 - textWidth( buf ), y, buf, textColor );
+    drawText( 372 - uiTextWidth( &font14seg16, buf ), y, buf, textColor );
     return;
   }
 
@@ -239,7 +228,7 @@ static void drawRow( short y, const char *label, float percent, time_t resetTime
   }
 
   sprintf( buf, "%.0f%%", percent );
-  drawText( 372 - textWidth( buf ), y, buf, ( !stale && ( percent >= 80 ) ) ? barColor : textColor );
+  drawText( 372 - uiTextWidth( &font14seg16, buf ), y, buf, ( !stale && ( percent >= 80 ) ) ? barColor : textColor );
 
   if( !resetTime )
   {

@@ -18,6 +18,7 @@ class CSensors
 
   OW_Weather             ow;
   OW_forecast            owForecast;
+  volatile int           owForecastReady;
 
   public:
 
@@ -36,6 +37,9 @@ class CSensors
   volatile float  owCurPressure;
   String          owIcon;
   String          owWeatherDescription;
+  int             owConditionId;  //0 - no data yet
+  uint32_t        owSunrise;
+  uint32_t        owSunset;
   
   unsigned long   sqlReadAttemptMillis;
   unsigned long   sqlReadMillis;
@@ -51,7 +55,10 @@ class CSensors
   
   int registerWebServer();
   int httpHandleClient();
+  //downloads forecast, can be called from another task
   int owGetData();
+  //copies downloaded forecast to the fields above, only for the main loop, returns 1 if there was new data
+  int owApplyData();
   int sqlGetData();
 
   int checkDataTimeout( struct tm *dataTime, time_t secondsToTimeout );

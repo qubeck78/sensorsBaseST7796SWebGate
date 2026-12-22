@@ -126,7 +126,11 @@ void httpClaude()
 
 CSensors::CSensors()
 {
-  dataChanged = 0;
+  dataChanged     = 0;
+  owForecastReady = 0;
+  owConditionId   = 0;
+  owSunrise       = 0;
+  owSunset        = 0;
 
   owAPIKey = OPENWEATHER_API_KEY;
   owLat    = "50.005504";
@@ -157,12 +161,8 @@ int CSensors::owGetData()
 
   if( ow.getForecast( &owForecast, owAPIKey, owLat, owLon, "metric" , "en" ) )
   {
-    owReadMillis          = millis();
-    owCurTemperature      = owForecast.temp[0];
-    owCurPressure         = owForecast.pressure[0];
-    owIcon                = owForecast.icon[0];
-    owWeatherDescription  = owForecast.description[0]; //main[0] description[0];  //city_name :)
-    dataChanged           = 1;
+    owReadMillis    = millis();
+    owForecastReady = 1;
     
     return 0;    
   }
@@ -170,6 +170,27 @@ int CSensors::owGetData()
   {
     return 1;
   }  
+}
+
+int CSensors::owApplyData()
+{
+  if( !owForecastReady )
+  {
+    return 0;
+  }
+
+  owForecastReady       = 0;
+
+  owCurTemperature      = owForecast.temp[0];
+  owCurPressure         = owForecast.pressure[0];
+  owIcon                = owForecast.icon[0];
+  owWeatherDescription  = owForecast.description[0]; //main[0] description[0];  //city_name :)
+  owConditionId         = owForecast.id[0];
+  owSunrise             = owForecast.sunrise;
+  owSunset              = owForecast.sunset;
+  dataChanged           = 1;
+
+  return 1;
 }
 
 int CSensors::sqlGetData()

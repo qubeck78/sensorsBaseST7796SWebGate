@@ -1,4 +1,9 @@
-# Claude usage widget (lite) on the weather station LCD
+# Weather station plan
+
+- **Part 1:** Claude usage widget (lite) on the LCD. Built, long-run test left.
+- **Part 2:** AI-generated weather backgrounds. Built and tested, long-run test left.
+
+# Part 1: Claude usage widget
 
 Date: 2026-12-22. Status: working end to end (steps 1 to 5). Left: the full test (step 6).
 
@@ -154,14 +159,146 @@ None of these stop the widget.
 |---|---|---|
 | Done | The WiFi password was in the `.ino` | Moved to the git-ignored `secrets.h`; `secrets.h.example` shows the format |
 | High | The OpenWeather API key is now in `secrets.h` too, but the first two commits on GitHub still contain it | Replace the key if the repository is or was public |
-| Medium | The memory pool is told it has 3.95 MB but only 3.92 MB is allocated, so a nearly full pool would write about 31 KB past the end. Today's use is far below that | Use one constant for both |
-| Medium | A missing SD file is reported as "ok", because the `qbkGf` loaders return 0 when a file cannot be opened. A missing background then leads to drawing from an empty pointer | Check the buffer after loading |
-| Medium | The forecast task changes text (`String`) values while the screen code reads them, which can occasionally crash | Protect them with a mutex |
+| Done | The memory pool was told it has 3.95 MB but only 3.92 MB is allocated, so a nearly full pool would have written about 31 KB past the end | Both now use `PSRAM_POOL_SIZE` |
+| Medium | A missing SD file is reported as "ok" at boot, because the `qbkGf` loaders return 0 when a file cannot be opened | A missing weather background now gives a plain gray one; the other files are still not checked |
+| Done | The forecast task changed text (`String`) values while the screen code read them, which could occasionally crash | The task only downloads; the main loop copies the values when it is finished |
 | Low | `TFT_RST` is GPIO 35, which is input-only. This causes the `gpio` error at boot, and the reset line is never driven | Use -1 if reset is tied to the board's reset |
-| Low | Night fog (`50n`) has no icon, so it shows the daytime sun | Add the missing case |
+| Done | Night fog (`50n`) showed the daytime sun and night snow (`13n`) showed the fog icon | Both have the right icon now |
 
 ## Decisions made
 
 1. The radiation reading moves up to make room for the strip.
 2. The PC widget project is changed too, for the frame export and the push.
 3. The board has a fixed address: `http://192.168.50.10`.
+
+# Part 2: AI-generated weather backgrounds
+
+## Goal
+
+Show a background picture that matches the current weather, time of day and season, set in nature, a village or a city.
+The board asks for and downloads the picture itself, without a PC.
+
+## What was there before
+
+- Nine 480 x 320 backgrounds on the SD card, but the firmware uses only six: clear, cloudy and rainy, each for day and
+  night. Snow, thunderstorms and fog all show the rain picture. There is nothing for dawn or dusk; `clearsunset.gbm`,
+  `clearnight2.gbm` and `landscape.gbm` are never shown.
+- The firmware chooses by OpenWeather's icon code, which is coarse. The same reply also has a precise condition number
+  (such as 500 light rain, 601 snow, 741 fog), cloud cover, wind, temperature, sunrise and sunset. No extra weather
+  request is needed.
+- The "current" weather is the first 3-hour forecast slot, so it can be up to 3 hours ahead of what is outside.
+
+## Chosen service: Pollinations, "Free API Classic"
+
+`GET https://image.pollinations.ai/prompt/{description}?width=480&height=320&seed={number}`
+
+| Service | Free use | Works directly on the ESP32 | Verdict |
+|---|---|---|---|
+| **Pollinations Classic** | No account or key. One picture per 45 s per network, up to 768 x 768 | Yes: one GET request returns a baseline JPEG in exactly the LCD size | **Chosen** |
+| Cloudflare Workers AI (FLUX.1 schnell) | 10,000 units a day, far more than needed. Needs an account and a token | Yes, with more work: the JPEG comes as Base64 text inside JSON, and the documentation gives no way to set the size | Backup |
+| AI Horde | No account needed, run by volunteers | Poorly: a job queue, with waits of 40 s to 6 min when checked | Rejected |
+| Pollinations main API | Needs a key and credit; no recurring free credit found in its documentation | Yes | Rejected |
+
+Checked on 2026-12-22 from this PC:
+
+- Pictures arrive in 3 to 5 s, as 24 to 32 KB files.
+- Asking too soon gives error 402. When the service is busy it gives error 503, and that try still counts towards the
+  45 s limit.
+- **Only 4 of 8 tries that were within the limit gave a picture;** the other 4 got the busy error. This was a short test
+  at one time of day, but the board has to expect several tries per picture.
+- Rain in a village, snow in a city and a storm over a city all matched their descriptions. One picture had thin black
+  bars at the top and bottom.
+- **Each picture has a "pollinations.ai" mark in the bottom right corner,** about 135 x 20 pixels, and `nologo=true` does
+  not remove it. We leave it in as the credit for the free service. A long weather description could touch it, so
+  descriptions wider than about 190 pixels move left.
+
+Risk: this is a free service with no guarantee, and it may change or stop. The board must therefore always work without
+it; see "When something fails". If it turns out too unreliable, Cloudflare is the backup.
+
+Sources: [Pollinations API docs](https://gen.pollinations.ai/docs),
+[Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/),
+[Cloudflare FLUX.1 schnell](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/).
+
+## Design
+
+### 1. Describing the scene
+
+The board builds one English sentence from five parts:
+
+| Part | Taken from | Examples |
+|---|---|---|
+| Weather | Condition number | clear sky, scattered clouds, overcast, drizzle, light or heavy rain, thunderstorm with lightning, sleet, snow, fog |
+| Time of day | Clock compared with sunrise and sunset | night, dawn, morning, midday, afternoon, sunset, dusk |
+| Season | Month | bare trees in winter, blossom in spring |
+| Setting | Changes with every new picture | nature, small village, old city |
+| Style | Fixed | wide landscape photo, soft muted colors, no text, no people |
+
+Example: *Light rain on a winter evening after dark, small central European village, wet road, glowing windows, wide
+landscape photo, realistic, soft muted colors, no text, no people*
+
+Snow on the ground is mentioned only when it is snowing. Only this sentence is sent: no coordinates, town name or sensor
+readings.
+
+### 2. When to get a new picture
+
+- When the kind of weather or the time of day changes, and otherwise once an hour. That is roughly 25 to 40 a day.
+- After an error, wait at least 60 s, or longer if the service asks for it. The 10 s that the busy error suggests is too
+  short, because of the 45 s limit.
+- After 5 failed tries in a row, use a saved picture and try again after 15 minutes. If half the tries fail, as in the
+  test, 5 tries give a picture about 97% of the time.
+
+### 3. Download and display
+
+1. A background task on the other processor core downloads the JPEG into PSRAM (limit 200 KB).
+2. The JPEG decoder built into the ESP32 chip (`tjpgd`) unpacks it into a second background buffer (307 KB).
+3. When the whole picture is ready, the main loop swaps the two buffers and does one full redraw. The clock and the cat
+   keep running until then.
+
+About 1.8 MB of PSRAM is still free, and this needs about 0.5 MB. Pictures are darkened slightly while unpacking, so the
+white text stays readable on snow and bright sky.
+
+The server's certificate is checked. Weather descriptions that do not fit beside the corner mark use a smaller font.
+
+### 4. Keeping pictures on the SD card
+
+Each good picture is saved as `/ai/{weather}-{time}-{season}-{setting}.jpg`, replacing the older one of the same kind. The
+whole set is at most 924 pictures, about 30 MB; the card has 7.5 GB free. Broken files are deleted.
+
+### 5. When something fails
+
+The board uses the first of these that works:
+
+1. A new picture from the service
+2. A saved picture from the SD card with the same weather and time of day
+3. Today's `.gbm` backgrounds
+
+A broken, wrongly sized or unfinished download is thrown away, and the current background stays.
+
+## Steps
+
+1. **Done - weather details:** condition number, sunrise and sunset; both icons; safe handover from the forecast task.
+2. **Done - scene description:** tested on the PC for every condition number and all 924 combinations.
+3. **Done - download and decode**
+4. **Done - SD card copies and fallbacks**
+5. **Done - readability:** pictures brighter than an average level of 95 (of 255) are darkened to that level.
+6. **Left - long run:** 24 hours, checking the hourly change, the number of pictures, free memory and restarts.
+
+The code is in `aiBackground.cpp/.h` and `aiScene.cpp/.h`.
+
+Measured on the board:
+
+| What | Result |
+|---|---|
+| Download | 4 to 5 s |
+| Decode and darken | 0.21 to 0.30 s, in the background |
+| Longest pause of the cat | About 0.4 s normally, 1.3 s once in a run that saved a new picture to the SD card |
+| Lowest free internal memory | 109 KB |
+
+Tested with real downloads (light rain at sunset, snow at midday) and with simulated failures: busy service, saved picture
+used, no saved picture, and broken files on the card. Not tested: a real internet outage and the hourly change.
+
+## Decisions made
+
+1. Pollinations, with its corner mark and busy periods. Cloudflare stays the backup.
+2. The setting changes with every new picture: nature, village, city.
+3. Realistic photos.
