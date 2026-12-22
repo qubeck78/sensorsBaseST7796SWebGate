@@ -7,7 +7,7 @@
 #include <JSON_Decoder.h>
 #include <OpenWeather.h>
 #include <HTTPClient.h>
-
+#include <WebServer.h>
 
 #include "ESPDateTime.h"
 
@@ -27,6 +27,9 @@ class CSensors
 
   CSensors();
 
+  //set when new data arrives, screen needs full redraw
+  volatile int    dataChanged;
+
   unsigned long   owReadAttemptMillis;
   unsigned long   owReadMillis;
   volatile float  owCurTemperature;
@@ -44,8 +47,10 @@ class CSensors
   struct tm       sqlDateTime[4];
 
   float           sqlRadiation;
-  struct tm       sqlRadiationDateTime;
+  struct tm       sqlRadiationReadDateTime;
   
+  int registerWebServer();
+  int httpHandleClient();
   int owGetData();
   int sqlGetData();
 

@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "claudeWidget.h"
 
 int currentUiBackgroundIdx;
 
@@ -17,6 +18,8 @@ String uiBackgrounds[16];
 
 int switchComa( char *buf );
 int uiBatteryIcon( tgfBitmap *bmp, short x, short y, float voltage );
+
+//https://image.pollinations.ai/prompt/landscape&night&clear&sky?width=480&height=320&seed=323423&model=flux
 
 
 int switchComa( char *buf )
@@ -94,6 +97,35 @@ int uiInit()
   return 0;
 }
 
+//redraws only the clock with its background
+int uiDrawClock()
+{
+  char       buf[32];
+  time_t     currentTime;
+  struct tm  timeinfo;
+  short      x;
+  short      y;
+
+  gfBlitBitmapRect( &screen, &bg1, UI_CLOCK_X, UI_CLOCK_Y, UI_CLOCK_X, UI_CLOCK_Y, UI_CLOCK_WIDTH, UI_CLOCK_HEIGHT );
+
+  currentTime = DateTime.now();
+  localtime_r( &currentTime, &timeinfo);
+
+  strftime( buf, sizeof( buf ) - 1, "%H:%M:%S", &timeinfo );
+
+  x = 300;
+  y = 15;
+
+  font7seg24.charColor = gfColor( 32, 32, 32 );
+  gfPutString( &screen, &font7seg24, x + 2, y + 2, buf );
+  gfPutString( &screen, &font7seg24, x - 2, y - 2, buf );
+
+  font7seg24.charColor = gfColor( 255, 255, 255 );
+  gfPutString( &screen, &font7seg24, x, y, buf );
+
+  return 0;
+}
+
 int uiMainScreen()
 {
   char       buf[256];
@@ -113,19 +145,7 @@ int uiMainScreen()
   currentTime = DateTime.now();
   localtime_r( &currentTime, &timeinfo);
 
-  strftime( buf, sizeof( buf ) - 1, "%H:%M:%S", &timeinfo );
-
-
-  x = 300;
-  y = 15;
-
-  font7seg24.charColor = shadowColor;
-  gfPutString( &screen, &font7seg24, x + 2, y + 2, buf );
-  gfPutString( &screen, &font7seg24, x - 2, y - 2, buf );
-
-  font7seg24.charColor = gfColor( 255, 255, 255 );
-  gfPutString( &screen, &font7seg24, x, y, buf );
-
+  uiDrawClock();
 
   strftime( buf, sizeof( buf ) - 1, "%d:%m:%Y", &timeinfo );
 
@@ -142,8 +162,8 @@ int uiMainScreen()
 
   //weather forecast
 
-  //forecaset timeout - 60 minutes
-  if( !sensors.checkDataTimeout( &sensors.sqlDateTime[0], 60 * 60 ) )
+  //forecaset timeout - tbd
+  if( 1 )
   {
     
   
@@ -287,6 +307,9 @@ int uiMainScreen()
 
       gfLoadBitmapFS( &bg1, (char*)uiBackgrounds[currentUiBackgroundIdx].c_str() );
 
+      //rest of the screen still shows the old background
+      sensors.dataChanged = 1;
+
     }
 
     gfBlitBitmapRect( &screen, &weatherIcons, 20, 20, x, y, 100, 100 );
@@ -354,42 +377,10 @@ int uiMainScreen()
 
   gfPutString( &screen, &font14seg16, x, y, buf );
 
-/*  x = 140;
-  y = 150;
 
-  uiBatteryIcon( &screen, x, y, sensors.sqlVoltage[2] );
 
-  x += 20;
-  
-  if( sensors.checkDataTimeout( &sensors.sqlDateTime[2], 60 * 60 ) )
-  {
-    sprintf( buf, "IN2:  NO DATA" );
-  }
-  else
-  {
-    sprintf( buf, "IN2:  %.1f C  %.0f %%", sensors.sqlTemperature[2], sensors.sqlHumidity[2] );
-    switchComa( buf );
-  }
-  
-  font14seg16.charColor = shadowColor;
-  gfPutString( &screen, &font14seg16, x + 2, y + 2, buf );
-  gfPutString( &screen, &font14seg16, x - 2, y - 2, buf );
-
-  //sensor timeout - 10 minutes
-  if( sensors.checkDataTimeout( &sensors.sqlDateTime[2], 60 * 10 ) )
-  {
-    font14seg16.charColor = gfColor( 255, 255, 0 );
-  }
-  else
-  {  
-    font14seg16.charColor = gfColor( 255, 255, 255 );
-  }
-  
-  gfPutString( &screen, &font14seg16, x, y, buf );
-*/
   x = 140;
   y = 150;
-//  y = 190;
 
   uiBatteryIcon( &screen, x, y, sensors.sqlVoltage[1] );
 
@@ -420,8 +411,10 @@ int uiMainScreen()
   }
   gfPutString( &screen, &font14seg16, x, y, buf );
 
+
+
   x = 160;
-  y = 230;
+  y = 190;
   
   sprintf( buf, "%.2f uSV/h", sensors.sqlRadiation );
 
@@ -433,7 +426,7 @@ int uiMainScreen()
   gfPutString( &screen, &font14seg16, x - 2, y - 2, buf );
 
   //sensor timeout - 10 minutes
-  if( sensors.checkDataTimeout( &sensors.sqlRadiationDateTime, 60 * 10 ) )
+  if( sensors.checkDataTimeout( &sensors.sqlRadiationReadDateTime, 60 * 10 ) )
   {
     font14seg16.charColor = gfColor( 255, 255, 0 );
   }
@@ -466,6 +459,8 @@ int uiMainScreen()
   font14seg16.charColor = gfColor( 255, 255, 255 );
   gfPutString( &screen, &font14seg16, x, y, buf );
 
+
+  claudeDrawStrip();
 
   return 0;
 }

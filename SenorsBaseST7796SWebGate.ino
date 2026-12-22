@@ -20,6 +20,11 @@
 
 //CAUTION: D1 diode in display has to be removed, pads soldered together https://github.com/Bodmer/TFT_eSPI/discussions/898
 
+//lcd library ( manual install )
+//https://github.com/prenticedavid/Adafruit_ST7796S_kbv
+
+//json library for openweather
+//https://github.com/Bodmer/JSON_Decoder
 
 #define NDEBUG
 
@@ -41,6 +46,8 @@
 #include "CSensors.h"
 
 #include "ui.h"
+#include "claudeWidget.h"
+#include "secrets.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -48,31 +55,24 @@
 TaskHandle_t taskGetForecastHandle;
 
 
-CSensors  sensors;
+extern CSensors  sensors;
 volatile ushort taskGetForecastFinished;
 
-/*#include "qbkGf/osAlloc.h"
-#include "qbkGf/osFile.h"
-
-#include "qbkGf/gfTypes.h"
-#include "qbkGf/gfBitmap.h"
-#include "qbkGf/gfDrawing.h"
-#include "qbkGf/gfFont.h"
-#include "qbkGf/gfGouraud.h"
-*/
 
 // These are 'flexible' lines that can be changed
 #define TFT_CS 25 //10
 #define TFT_DC 26 //9
 #define TFT_RST 35 //8 // RST can be set to -1 if you tie it to Arduino's reset
+#define TFT_BL 2 //backlight pin
+#define TFT_BL_PWM_FREQ 25000
+#define TFT_BL_PWM_RES 10
+#define TFT_BL_MAX ( ( 1 << TFT_BL_PWM_RES ) - 1 )
+
 //TFT_MOSI - 23
 //TFT_MISO - 19
 //TFT_SCLK - 18
 
 Adafruit_ST7796S_kbv tft = Adafruit_ST7796S_kbv(TFT_CS, TFT_DC, TFT_RST);
-
-
-
 
 
 tgfBitmap              screen;
@@ -113,6 +113,34 @@ int IRAM_ATTR redrawLCD( tgfBitmap *bmp )
   return 0;
 }
 
+//sends part of the bitmap, x and w have to be even
+int IRAM_ATTR redrawLCDRect( tgfBitmap *bmp, int x, int y, int w, int h )
+{
+  int       cx;
+  int       cy;
+  uint32_t *fb;
+  uint32_t  pixel;
+
+  tft.startWrite();
+  tft.setAddrWindow( x, y, w, h );
+
+  for( cy = 0; cy < h; cy++ )
+  {
+    fb = (uint32_t *)&( (ushort *)bmp->buffer )[ ( y + cy ) * bmp->width + x ];
+
+    for( cx = 0; cx < w; cx += 2 )
+    {
+      pixel = *fb++;
+
+      SPI.write32( ( pixel >> 16 ) | ( pixel << 16 ) );
+    }
+  }
+
+  tft.endWrite();
+
+  return 0;
+}
+
 void taskGetForecast( void *param )
 {
   
@@ -120,7 +148,7 @@ void taskGetForecast( void *param )
   
   
   sensors.owGetData();
-  sensors.sqlGetData();
+  //sensors.sqlGetData();
 
   taskGetForecastFinished = 1; 
 
@@ -136,12 +164,15 @@ void setup()
   int                    rv;
   char                   buf[256];
   unsigned short int    *screenFrameBuffer;  
-  
+
   Serial.begin( 115200 );
 
   SD.begin();
 
   pinMode( TFT_CS, OUTPUT );
+  //backlight PWM: 25kHz ( above audible / flicker range ), 10 bit resolution
+  ledcAttach( TFT_BL, TFT_BL_PWM_FREQ, TFT_BL_PWM_RES );
+  ledcWrite( TFT_BL, TFT_BL_MAX );
 
   tft.begin( 40000000 );
   
@@ -155,6 +186,10 @@ void setup()
   if( !psRam )
   {
     Serial.printf("PSram alloc failed!\n");
+
+    gfFillRect( &screen, 0, 0, screen.width - 1, screen.height - 1, gfColor( 255, 0, 0 ) );
+    redrawLCD( &screen );
+
     do{}while( 1 );
     
   }
@@ -230,7 +265,7 @@ void setup()
   gfFillRect( &screen, 0, 0, screen.width - 1, screen.height - 1, gfColor( 0, 0, 0 ) );
   toCls( &con );
 
-  toPrint( &con, (char*)"\nSensorsBaseST7796S WebGate B20231106\n\n" );
+  toPrint( &con, (char*)"\nSensorsBaseST7796S WebGate B20261029\n\n" );
   toPrint( &con, (char*)"Loading assets: " );
 
   gfDrawTextOverlay( &screen, &con, 0, 0 );
@@ -265,12 +300,23 @@ void setup()
   font14seg16.flags             |= GF_FONT_FLAG_TRANSPARENT;
 
   
+  toPrint( &con, (char*)"Loading cat: " );
+
+  if( !claudeInit() )
+  {
+    toPrint( &con, (char*)"ok\n" );
+  }
+  else
+  {
+    toPrint( &con, (char*)"error\n" );
+  }
+
   toPrint( &con, (char*)"Connecting to WiFi:" );
     
   gfDrawTextOverlay( &screen, &con, 0, 0 );
   redrawLCD( &screen );
 
-  WiFi.begin( "ssid" , "password" );
+  WiFi.begin( WIFI_SSID, WIFI_PASSWORD );
 
 
   i = 0;
@@ -289,12 +335,13 @@ void setup()
     }
   }
 
+  sprintf( buf, (char*) "connected, IP: %d.%d.%d.%d\n", WiFi.localIP()[0], WiFi.localIP()[1], WiFi.localIP()[2], WiFi.localIP()[3] );
+  toPrint( &con, buf );
 
-  toPrint( &con, (char*)"ok\nGetting time:" );
+  toPrint( &con, "Getting time:" );
   
   gfDrawTextOverlay( &screen, &con, 0, 0 );
   redrawLCD( &screen );
-
 
   DateTime.setServer( "ntp.icm.edu.pl" );
   DateTime.setTimeZone( "CET-1CEST,M3.5.0,M10.5.0/3" );
@@ -321,11 +368,20 @@ void setup()
   
   toPrint( &con, (char*)"done\n" );
 
-
   gfDrawTextOverlay( &screen, &con, 0, 0 );
   redrawLCD( &screen );
 
+  toPrint( &con, (char*)"Starting web server:" );
+  gfDrawTextOverlay( &screen, &con, 0, 0 );
+  redrawLCD( &screen );
 
+  sensors.registerWebServer();
+
+  toPrint( &con, (char*)"done\n" );
+  gfDrawTextOverlay( &screen, &con, 0, 0 );
+  redrawLCD( &screen );
+
+/*
   toPrint( &con, (char*)"Fetching first sql data:" );
 
   gfDrawTextOverlay( &screen, &con, 0, 0 );
@@ -337,21 +393,80 @@ void setup()
 
   gfDrawTextOverlay( &screen, &con, 0, 0 );
   redrawLCD( &screen );
-
+*/
   uiInit();
 
   delay( 1000 );
 }
 
 
+void scheduleDisplayOn()
+{
+  static int lastBrightness = -1;
+  time_t     currentTime;
+  struct tm  timeinfo;
+  int        brightness;
+
+  currentTime = DateTime.now();
+  localtime_r( &currentTime, &timeinfo);
+
+  //display dims to 10% from 21:00 to 5:00 ( full brightness if time is not synced )
+  brightness = TFT_BL_MAX;
+
+  if( DateTime.isTimeValid() && ( ( timeinfo.tm_hour >= 21 ) || ( timeinfo.tm_hour < 5 ) ) )
+  {
+    brightness = 20;  //~2% of 1023 
+  }
+
+  if( brightness != lastBrightness )
+  {
+    ledcWrite( TFT_BL, brightness );
+    lastBrightness = brightness;
+  }
+
+}
+
+
+//full redraw takes about 0.2s, so between them only the clock and the cat are redrawn
+#define FULL_REDRAW_MILLIS      15000
+#define WIFI_LOST_RESTART_MILLIS  ( 1000 * 60 * 5 )
 
 void loop( void ) 
 {
-  static int  wifiDisconnectTimer = 0;
+  static unsigned long  wifiOkMillis = 0;
+  static unsigned long  fullRedrawMillis = 0;
+  static time_t         lastClockTime = 0;
+  static int            firstRedraw = 1;
+  time_t                currentTime;
   
-  uiMainScreen();
+  sensors.httpHandleClient();
+  scheduleDisplayOn();
 
-  redrawLCD( &screen );
+  currentTime = DateTime.now();
+
+  if( firstRedraw || sensors.dataChanged || ( millis() - fullRedrawMillis >= FULL_REDRAW_MILLIS ) )
+  {
+    firstRedraw         = 0;
+    sensors.dataChanged = 0;
+    fullRedrawMillis    = millis();
+    lastClockTime       = currentTime;
+
+    uiMainScreen();
+    redrawLCD( &screen );
+  }
+  else if( currentTime != lastClockTime )
+  {
+    lastClockTime = currentTime;
+
+    uiDrawClock();
+    redrawLCDRect( &screen, UI_CLOCK_X, UI_CLOCK_Y, UI_CLOCK_WIDTH, UI_CLOCK_HEIGHT );
+  }
+
+  //after background change wait for the full redraw, cat would get the new background too early
+  if( !sensors.dataChanged && claudeAnimateCat() )
+  {
+    redrawLCDRect( &screen, CLAUDE_CAT_X, CLAUDE_CAT_Y, CLAUDE_CAT_WIDTH, CLAUDE_CAT_HEIGHT );
+  }
 
   if(( ( sensors.owReadAttemptMillis + 1000 * 60 * 5 ) < millis() ) && ( taskGetForecastFinished ) )
   {
@@ -361,22 +476,15 @@ void loop( void )
   
   }
   
-  delay( 100 );
+  delay( 5 );
 
-  if( WiFi.status() != WL_CONNECTED )
+  if( WiFi.status() == WL_CONNECTED )
   {
-    wifiDisconnectTimer++;
+    wifiOkMillis = millis();
   }
-  else
-  {
-    wifiDisconnectTimer = 0;
-  }
-
-
-  if( wifiDisconnectTimer >= 10 * 60 * 5 )
+  else if( millis() - wifiOkMillis >= WIFI_LOST_RESTART_MILLIS )
   {
     ESP.restart();
   }
-  
 
 }

@@ -1,0 +1,167 @@
+# Claude usage widget (lite) on the weather station LCD
+
+Date: 2026-12-22. Status: working end to end (steps 1 to 5). Left: the full test (step 6).
+
+## Goal
+
+Show a small version of the Claude taskbar widget on the weather station: Neko the cat, whose animation shows what
+Claude Code is doing, plus two bars for the 5-hour and 7-day limits.
+
+## Findings
+
+### Board and build
+
+| Item | Value |
+|---|---|
+| Port | COM7 (CH9102 USB serial). The other COM ports are Bluetooth links, plus the built-in COM1 |
+| Chip | ESP32-D0WD-V3 rev 3.0, 240 MHz, 16 MB flash, 4 MB PSRAM |
+| Display | ST7796S, 480 x 320, 16-bit colour, SPI at 40 MHz |
+| Toolchain | `arduino-cli` 1.2.0 bundled with Arduino IDE 2, ESP32 core 3.3.0 |
+| Board options | `esp32:esp32:esp32:PSRAM=enabled,FlashSize=16M,PartitionScheme=fatflash` |
+| Program size | 1,189,911 of 2,097,152 bytes (56%), so 907 KB free |
+| Static RAM | 54,864 of 327,680 bytes (16%) |
+
+Checked on the board after flashing:
+
+- The upload was hash-verified, and the partition table is the same as before.
+- It boots, finds the PSRAM, joins WiFi and downloads the forecast, with no crash in the 30 s boot log.
+- The web server answers at `http://192.168.50.10/` (fixed address).
+
+Build and upload from the project folder, in PowerShell:
+
+```powershell
+$cli   = "$env:LOCALAPPDATA\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
+$cfg   = "$env:USERPROFILE\.arduinoIDE\arduino-cli.yaml"
+$fqbn  = "esp32:esp32:esp32:PSRAM=enabled,FlashSize=16M,PartitionScheme=fatflash"
+$build = "$env:TEMP\weatherstation-build"   # keep this folder: later builds reuse it
+
+& $cli --config-file $cfg compile --jobs 0 -b $fqbn --build-path $build .
+& $cli --config-file $cfg upload -p COM7 -b $fqbn --input-dir $build .
+```
+
+A build from scratch took about 3 minutes.
+
+### How the firmware worked before the widget
+
+- `loop()` handles web requests, redraws the whole screen into a PSRAM buffer, sends all of it to the LCD, then waits
+  100 ms.
+- Sensors push their readings with HTTP GET to `/sensors/env.html` and `/sensors/geiger.html`. Claude data can arrive
+  the same way.
+- Fonts and backgrounds come from the SD card. The `14seg_16` font has all the characters the widget needs.
+- **The screen updates only about 3 times a second.** Web requests take a steady 320 ms, which is one pass of the loop.
+  Sending a full screen takes at least 61 ms of that and the fixed wait takes 100 ms. This is too slow for the cat.
+
+### How the PC widget works
+
+- It is a C# (.NET 9) app that reads the limits from `claude -p "/usage"` and the session state from
+  `~/.claude/sessions`. Both work on this PC now.
+- It already works out the five moods we need: idle, working, attention, done, asleep.
+- Neko is drawn as smooth vector shapes in a 48 x 48 space. The `qbkGf` library has no filled curves or smooth edges, so
+  the drawing code cannot be moved over directly.
+- `Program.cs` can already render every mood to a PNG, which is a good base for exporting frames.
+
+## Design
+
+```
+PC: ClaudeWidget  --HTTP GET, on change and every 30 s-->  ESP32: /claude/usage.html  -->  LCD strip
+```
+
+### 1. Data
+
+The PC pushes to the board. The board cannot read Claude usage itself, and pushing needs no open port on the PC.
+
+`GET /claude/usage.html?mood=working&p5=28&r5=1798000000&p7=41&r7=1798500000`
+
+| Parameter | Meaning |
+|---|---|
+| `mood` | `idle`, `working`, `attention`, `done` or `asleep` |
+| `p5`, `p7` | Percent used of the 5-hour and 7-day limits; left out when unknown |
+| `r5`, `r7` | Reset times in Unix seconds; the board has network time and counts down itself |
+
+- Only these values are sent. The account email and project names stay on the PC, because this is plain HTTP.
+- If nothing arrives for 90 s (PC off or asleep), the cat sleeps and the bars are dimmed.
+
+### 2. The cat
+
+The real Neko drawing is exported from the PC widget as ready-made frames in one file, `sd/neko.gfa`. The board loads it
+from the SD card into PSRAM at boot. Without the file the strip still works, just without the cat.
+
+- 72 frames of 72 x 72 pixels: five moods plus a paw wash that is mixed into idle. 933 KB.
+- 16-bit colour plus 4-bit transparency, so the edges are smooth on any background.
+- The file layout is described in `FrameExport.cs` in the widget project.
+
+To make the file again, build the widget project and run the command below, then copy the file to the SD card:
+
+```powershell
+ClaudeWidget.exe --export-frames neko.gfa --character Neko
+```
+
+### 3. Screen layout
+
+Move the radiation reading from y = 230 to y = 190. It then lines up under IN (110) and OUT (150), and leaves a free
+strip across the full width.
+
+```
+y=15   [weather icon]                       12:34:56
+y=65   [            ]                      22:12:2026
+y=110  [            ]   IN:   21,5 C  45 %  120 L
+y=125      3 C
+y=150                   OUT:  2,1 C  80 %  0 L
+y=170    1015 hPa
+y=190                   0,12 uSV/h                      <- moved up
+y=216  +------+   5h  [#####-------------]   28%   4h 12m
+       | Neko |
+y=288  +------+   7d  [########----------]   41%   5d 14h
+y=295                 scattered clouds
+```
+
+Bars use the PC widget's colours: purple, amber from 80%, red from 95%. By the measured font widths, a row fits with a
+bar of about 160 pixels.
+
+### 4. Smooth animation
+
+- The full screen is redrawn when new data arrives, and otherwise every 15 s. This takes 0.22 s, during which the cat
+  pauses.
+- In between, only the clock (once a second) and the cat are redrawn. Sending the cat takes 5 ms.
+- Measured: 8.6 frames a second while typing, against 8.9 by design.
+- The WiFi restart timer now uses real time: the board restarts after 5 minutes without WiFi.
+
+### Left out of the lite version
+
+Other characters, sound, the details card, the session list, and the worried cat at 80% (the bar colour shows this).
+
+## Steps
+
+1. **Done - firmware data:** `/claude/usage.html` and the stored state.
+2. **Done - firmware strip:** bars, percentages and countdowns; radiation reading moved up.
+3. **Done - frame export:** `--export-frames` in the PC widget; the file is on the SD card.
+4. **Done - firmware cat:** animation with transparency and the faster redraw.
+5. **Done - PC push:** `WeatherStation.cs` in the PC widget sends in the background when something changes and every 30 s,
+   and tries again 10 s after an error. The board address is `WeatherStation` in
+   `%USERPROFILE%\.claude-widget\settings.json`. Limits older than 25 minutes are left out, so the bars show `--`.
+6. **Full test:** every mood with real sessions, PC off, WiFi loss, and an overnight run.
+
+Steps 1 to 4 were checked with made-up values and screenshots read back from the board: all five moods, 28%, 86%, 97% and
+100%, an expired reset, a missing limit, an unknown mood, and no data for 90 s.
+
+The firmware code is in `claudeWidget.cpp/.h`, with small edits to `CSensors`, `ui` and the `.ino`.
+
+## Problems found in the existing code
+
+None of these stop the widget.
+
+| Priority | Problem | Suggested fix |
+|---|---|---|
+| Done | The WiFi password was in the `.ino` | Moved to the git-ignored `secrets.h`; `secrets.h.example` shows the format |
+| High | The OpenWeather API key is now in `secrets.h` too, but the first two commits on GitHub still contain it | Replace the key if the repository is or was public |
+| Medium | The memory pool is told it has 3.95 MB but only 3.92 MB is allocated, so a nearly full pool would write about 31 KB past the end. Today's use is far below that | Use one constant for both |
+| Medium | A missing SD file is reported as "ok", because the `qbkGf` loaders return 0 when a file cannot be opened. A missing background then leads to drawing from an empty pointer | Check the buffer after loading |
+| Medium | The forecast task changes text (`String`) values while the screen code reads them, which can occasionally crash | Protect them with a mutex |
+| Low | `TFT_RST` is GPIO 35, which is input-only. This causes the `gpio` error at boot, and the reset line is never driven | Use -1 if reset is tied to the board's reset |
+| Low | Night fog (`50n`) has no icon, so it shows the daytime sun | Add the missing case |
+
+## Decisions made
+
+1. The radiation reading moves up to make room for the strip.
+2. The PC widget project is changed too, for the frame export and the push.
+3. The board has a fixed address: `http://192.168.50.10`.
